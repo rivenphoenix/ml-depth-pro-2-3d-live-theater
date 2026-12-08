@@ -1,0 +1,16 @@
+# Pinned packages for the portable Linux build (CUDA 12.8 / NVIDIA driver 570+).
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0+cu128
+torchvision==0.26.0+cu128
+av==18.1.1
+click==8.5.1
+customtkinter==6.0.0
+gradio==6.32.0
+huggingface_hub==2.4.0
+matplotlib==3.11.2
+numpy==2.4.6
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+pillow_heif==1.8.1
+python-xlib==0.33
+timm==1.0.31

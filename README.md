@@ -1,165 +1,157 @@
-<h1 align="center">Depth Pro 2: Sharp and Temporally Consistent Metric Monocular Depth</h1>
+# Depth Pro 2 — 3D Live Theater
+
+**by Riven Phoenix — [www.AlienThink.com](https://www.alienthink.com)**
+
+Watch anything in 3D, live. 3D Live Theater turns any desktop window (YouTube, a Picture-in-Picture
+video, a media player, a game) or a webcam into real-time **side-by-side (SBS) 3D** for VR headsets and
+AR glasses (**XREAL, VITURE, Rokid, RayNeo, Meta Quest, Apple Vision Pro**). It can also convert video
+files into SBS 3D MP4s. Depth comes from Apple's
+[Depth Pro 2](https://apple-aiml-research.github.io/ml-depth-pro-2/) (the Max Quality **H** model),
+and the stereo views are rendered on the GPU.
 
 <p align="center">
-  <a href="https://arxiv.org/abs/2611.26603"><img alt="Paper" src="https://img.shields.io/badge/Paper-arXiv-b31b1b"></a>
-  <a href="https://apple-aiml-research.github.io/ml-depth-pro-2/"><img alt="Project website" src="https://img.shields.io/badge/Project-Website-1f6feb"></a>
-  <a href="https://huggingface.co/apple/DepthPro2"><img alt="Models" src="https://img.shields.io/badge/Models-Hugging%20Face-ffd21e"></a>
+  <img src="docs/images/gui-main.png" alt="Main window: Live 3D Source and 3D Stereo settings" width="380">
+  &nbsp;&nbsp;
+  <img src="docs/images/gui-settings.png" alt="Main window: Depth Pro 2 engine and FFmpeg encoding settings" width="380">
 </p>
 
-![Depth Pro 2 on images: inputs on top, predicted depth below](assets/images.jpg)
+## Install (Linux, portable — nothing to set up)
 
-Depth Pro 2 estimates the depth of every pixel, in meters, from images taken with an ordinary camera. One network handles a single photo, a whole video, or a live camera feed, at the input's full resolution. Its depth is sharp at object edges and steady from frame to frame.
+1. From the [latest release](../../releases/latest), download **all** of these into one folder:
+   - `DepthPro2-3D-Live-Theater-linux-x86_64.tar.zst.part-00`
+   - `DepthPro2-3D-Live-Theater-linux-x86_64.tar.zst.part-01`
+   - `install.sh`
+   - `SHA256SUMS`
+2. In that folder, run:
 
-This repository contains the code to run the models and links to their weights. It does not include training or evaluation code.
+   ```bash
+   bash install.sh
+   ```
 
-## Getting started
+   It checks the downloads, extracts the app to `~/DepthPro2-3D-Live-Theater` and adds an app-menu
+   shortcut. Use `bash install.sh --dir /path/to/folder` to install somewhere else, or
+   `--no-shortcut` to skip the menu entry.
 
-On Linux or an Apple silicon Mac, install [uv](https://docs.astral.sh/uv/), clone this repository, and run:
+Everything (Python, PyTorch with CUDA 12.8, FFmpeg, the depth model, your rendered videos) lives in
+that one folder. Nothing is installed system-wide and no root is needed. Running `install.sh` again
+over an existing install updates it and keeps your models, outputs and settings.
 
-```bash
-uv run depth-pro-2 predict -i assets/example.jpg -o out/   # a photo
-uv run depth-pro-2 predict -i assets/example.mp4 -o out/   # a video
-```
+### Requirements
 
-The first run downloads the weights of the default model, H+ (3.5 GB). On a laptop, add `-m depthpro2-s` to use S (97 MB) instead. The command runs on the first available device: an NVIDIA GPU (CUDA), an Apple silicon GPU (MPS), or the CPU.
+- 64-bit Linux desktop (X11, or Wayland with XWayland)
+- NVIDIA RTX GPU (20, 30, 40 or 50 series), **driver 570 or newer**, 8 GB VRAM recommended
+- About 14 GB of free disk space
+- `zstd` for the installer (`sudo apt install zstd` if it's missing)
 
-To process many images in one run, pass a folder or repeat `-i`. The model loads once for the whole run. Each image is predicted independently, with its own focal length. For the frames of a video, pass a video file instead, or pass the frames to `infer_video` in Python. Both process the frames jointly, with one focal length for the whole video.
+## How to run
 
-## Outputs
+- **From the app menu:** open **Depth Pro 2 — 3D Live Theater**.
+- **From a terminal:**
 
-The command writes its results to the folder given by `-o`:
+  ```bash
+  ~/DepthPro2-3D-Live-Theater/launch.sh
+  ```
 
-| Option | Photo | Video |
-|---|---|---|
-| Always | `<name>-depth.png` | `<name>-depth.mp4` |
-| `--save-png16` | `<name>-depth16.png` | `<name>-depth16/`, a PNG per frame |
-| `--save-npz` | `<name>-depth.npz` | `<name>-depth/`, a file per frame |
+  Running it from a terminal also shows the app's messages, which helps when troubleshooting.
+- **Optional browser UI:** `~/DepthPro2-3D-Live-Theater/launch.sh --gradio`
 
-- The PNG or MP4 shows depth as a color image, red near and blue far.
-- `--save-png16` adds inverse depth as 16-bit grayscale PNGs, white near and black far, for editing and compositing tools. Read them as raw data (Raw in Nuke, Non-Color in Blender). The values are scaled to the depth range of the photo, or of a video's first frame, so points that come nearer later in a video saturate at white. The command prints how to convert the values to meters.
-- `--save-npz` adds the depth itself. Each file holds `depth`, in meters, and `focallength_px`, the focal length used, in pixels.
+On first launch the app offers to download the depth model (3.4 GB) into the install folder's
+`models/`. If you skip it, use **Download Model** in section 3 later.
 
-### Interpreting the depth
+## How to use
 
-- `depth` is the distance along the camera's viewing direction (the z coordinate of each point), not the straight-line distance from the camera.
-- `focallength_px` is in pixels of the input and applies both horizontally and vertically. To turn depth into 3D points, use it with the image center as the principal point, or with your camera's principal point if the camera is calibrated.
-- Sky pixels have infinite depth or, especially with the smaller models, a finite depth of several kilometers. Clip the depth range before making a point cloud or a color image.
-- Depth scales with the focal length: a focal length 10% too long places everything 10% too far.
-- In Python, `inverse_depth` is normalized by the focal length: it equals `focallength_px / (width * depth)`, where `width` is the image width in pixels.
+1. **Section 1 — Live 3D Source:**
+   - **Window / Cam:** choose the window or webcam to stream (click **↻ Refresh** if a new window
+     doesn't show up).
+   - **Video File:** click **Select Video...** to load a video.
+2. Click **Live Fullscreen (Esc to exit)**. A short popup explains the keyboard first.
+3. For video files, **Start SBS Video Render** saves a 3D MP4 to the outputs folder (**Outputs Folder**
+   at the top opens it). **Play Output (Fullscreen)** plays the selected render.
 
-## Models
+Settings that only affect MP4 renders (depth resolution, temporal settings, FFmpeg encoding) are
+greyed out in Window / Cam mode.
 
-Depth Pro 2 comes in four sizes. Larger models give sharper, steadier depth; smaller ones run faster. H+ is the default. On a laptop, start with S (`-m depthpro2-s`).
+### Keys in fullscreen
 
-| Model | `-m` | Parameters | Download |
-|:---:|:---:|:---:|:---:|
-| S | `depthpro2-s` | 24M | [97 MB](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-s-bgcc6f8bg3.pt) |
-| B | `depthpro2-b` | 97M | [386 MB](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-b-xb7m9egktw.pt) |
-| L | `depthpro2-l` | 334M | [1.3 GB](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-l-tegstu7fim.pt) |
-| H+ | `depthpro2-h` | 872M | [3.5 GB](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-h-eivtm5w7m5.pt) |
+Fullscreen shows this list for a few seconds when it opens. Press **H** to show or hide it any time.
 
-All sizes share a field-of-view estimator ([94 MB](https://ml-site.cdn-apple.com/models/depth-pro-2/depthpro2-fov-ew55zg4kq7.pt)),
-which predicts the focal length when it is unknown. The paper compares the sizes, including their speed and memory. We also provide exported [Core ML](https://huggingface.co/apple/DepthPro2-coreml/) Depth Pro 2 models for Apple hardware.
+<p align="center">
+  <img src="docs/images/fullscreen-shortcuts.png" alt="Fullscreen keyboard shortcut panel, shown in both eyes" width="760">
+</p>
 
-## Choosing settings
+| Key | Action |
+|---|---|
+| `Esc` / `F11` | Exit fullscreen |
+| `↑` / `↓` | 3D strength |
+| `[` / `]` | Pop-out (convergence) |
+| `,` / `.` | Depth curve (gamma) |
+| `-` / `=` | Max disparity cap |
+| `Q W E R T Y` | Live depth size (384 – 960 px) |
+| `A` | Aspect: Fit / Fill / Half-SBS |
+| `V` | View: SBS / Anaglyph / Depth / Original |
+| `I` | Live info HUD |
+| `H` | Show / hide the shortcut list |
+| `P` / `Space` | Play / pause (video files only) |
+| `F10` | Send your keyboard to the streamed window; press again to take it back |
 
-The defaults follow the recommendations of the paper, which gives the evidence for them.
+After pressing **F10**, keys go to the streamed window (to play, pause, seek or play a game), so the
+3D shortcuts above pause until you press **F10** again.
 
-- **Video files.** By default (`--mode buffered`), the model processes clips of 16 frames that
-  overlap by 4 frames, which keeps the depth steady where clips meet. `--window` sets the clip
-  length and `--overlap` the overlap ($N$ and $K$ in the paper). Longer clips and larger overlaps
-  give slightly steadier depth but run slower.
-- **Live video.** With `--mode unbuffered`, the model predicts each frame as soon as it arrives,
-  from the frame itself and the 15 frames before it (`--window`, $C$ in the paper). Use this mode
-  when depth is needed immediately, as with a camera. To keep up with a camera, reduce the model
-  size, the input size, and the window. The first frames of a stream have fewer frames before them
-  to attend to, so their depth is less steady.
-- **Resolution and memory.** Keep the input at full resolution for the sharpest edges. Memory
-  grows with the frame size and the window, not with the length of the video. If a video does not
-  fit in memory, first shorten `--window` (and `--overlap` with it), then switch to a smaller
-  model. Resize the input only as a last resort: a much smaller input loses detail and can shift
-  the scale of the depth.
-- **Focal length.** Depth in meters requires the camera's focal length. Photos usually record it
-  in their EXIF data, as a 35mm-equivalent focal length. For other photos and for videos, the
-  field-of-view estimator predicts it. A video gets one focal length for all its frames: the median
-  of the estimates over its first window. A live stream in Python sees no frames ahead, so it uses
-  the estimate so far until its first window is full, and keeps that value from then on.
-- **A known focal length.** Pass it in Python as `f_px`, in pixels of the frames you pass; if you
-  resize the frames, scale `f_px` by the same factor. With a calibrated camera, undistort the
-  frames and pass the horizontal focal length, fx. When `f_px` is given, the model skips the
-  field-of-view estimator.
-- **Precision.** On NVIDIA and Apple GPUs, the model runs under bfloat16 autocast by default
-  (`--precision bf16`), as in the paper; on the CPU, it runs in float32. `--precision fp16` uses
-  float16 autocast instead, and `--precision fp32` runs in float32 without autocast. On a GPU
-  without bfloat16 support, use `fp16`. In Python, pass `precision=torch.float16` or
-  `precision=torch.float32` to `create_model_and_transforms`.
+### Performance toggles
 
-## Python
+These work in live fullscreen and show their state on screen when pressed.
 
-```python
-import av
-from depth_pro_2 import create_model_and_transforms, load_rgb, upright
+| Key | Feature | Default | What it does |
+|---|---|---|---|
+| `F8` | Fast grab | **On** | Captures the streamed window through X11 shared memory (MIT-SHM) instead of copying it over the X connection. A full 1920×1080 grab takes about 6.6 ms. |
+| `F9` | Fast display | **On** | Draws each 3D frame straight into the fullscreen window through shared memory, skipping Tk's image conversion. |
+| `F7` | CUDA graphs | Off | Records the depth model's GPU work once and replays it each frame, cutting CPU launch overhead. Output is identical; the gain depends on your GPU and CPU (on an RTX 2060 SUPER it runs the same speed either way). |
 
-model, transform = create_model_and_transforms("depthpro2-h")  # on the GPU if there is one
+## Troubleshooting
 
-# A photo. f_px is the focal length recorded in the photo, or None.
-image, f_px = load_rgb("assets/example.jpg")
-depth = model.infer(transform(image), f_px=f_px)["depth"]  # meters, shape (height, width)
+- **Logs:** `app/logs/app.log` and `app/logs/launcher.log` in the install folder. Unexpected errors are
+  logged there and shown in a dialog; the app keeps running.
+- **Very slow, or "CPU" in the info HUD:** update your NVIDIA driver to 570 or newer.
+- **Render uses libx264 instead of NVENC:** the app checks whether NVENC works on your system and
+  falls back to the CPU encoder automatically if it doesn't.
+- **Uninstall:** run `uninstall.sh` in the install folder. It removes the menu shortcut, then asks
+  before deleting the folder.
 
-# A video file, 16 frames at a time. upright turns phone videos the right way up.
-video = av.open("assets/example.mp4")
-frames = (transform(upright(f)) for f in video.decode(video=0))
-for prediction in model.infer_video(frames):
-    depth = prediction["depth"]
-
-# A live feed, one frame at a time.
-stream = model.stream(mode="unbuffered")
-for f in av.open("assets/example.mp4").decode(video=0):  # stands in for a camera
-    for prediction in stream.step(transform(upright(f))):
-        depth = prediction["depth"]
-```
-
-Results are tensors on the model's device. `transform` takes an RGB uint8 array `(H, W, 3)`, as
-`load_rgb` and `upright` return; convert BGR frames, such as those from OpenCV, first. `infer`
-treats a stack of frames `(T, 3, H, W)` as one clip: the frames attend to each other and share one
-focal length. Pass unrelated photos one at a time, each at its own size: padding or resizing them
-to a shared size changes the depth.
-
-A stream belongs to one video. At its end, `flush` returns the predictions still held. It does not
-reset the stream, which keeps its recent frames and, once set, the focal length: open a new stream
-for another video, camera or frame size.
-
-## Mac demo
-
-`demo/` holds a minimal Mac app that shows live depth from the camera, running Depth Pro 2 with Core
-ML. It needs Apple silicon, macOS 15 or later, and Xcode 16 or later, or its command line tools.
+## Building the portable release
 
 ```bash
-uv run --extra coreml python -m demo.export stream -m depthpro2-s -w 4
-./demo/run.sh depthpro2-s_480x854_w4.mlpackage
+packaging/build_portable.sh
 ```
 
-The [demo's README](demo/README.md) details the options, and shows how to export the model to Core ML and use it in your own app. It also has the runtime on an M4 Max MacBook Pro. For convenience, we also provide exported [Core ML models](https://huggingface.co/apple/DepthPro2-coreml/).
+The build is self-contained: it creates its Python env, package caches and output only in `build/`
+and `dist/`, and never touches your own conda envs, `~/.condarc` or pip settings. It also scrubs
+build-machine paths from the bundle and stops if any remain. The release files land in
+`dist/release/`. See `packaging/` for the launcher, installer and pinned requirements.
 
-## Citation
+## Running from source (developers)
 
-If you find our work useful, please cite the following paper:
+Use a Python 3.11 env with the packages in `packaging/requirements-portable.txt`, this repo installed
+(`pip install -e .`), and FFmpeg on your PATH:
 
-```bibtex
-@article{DepthPro2:2026:arxiv,
-  title      = {Depth Pro 2: Sharp and Temporally Consistent Metric Monocular Depth},
-  author     = {Peiyun Hu and Marko Mihajlovic and Lyndon Duong and Lahav Lipson and Wei Dong and Ama\"{e}l Delaunoy and Stephan R. Richter and Vladlen Koltun},
-  journal    = {arXiv preprint arXiv:2611.26603},
-  year       = {2026},
-  url        = {https://arxiv.org/abs/2611.26603},
-}
+```bash
+python run.py            # desktop app
+python app.py            # optional browser UI (Gradio)
 ```
 
-## License
+## Code layout
 
-The code is under [LICENSE](LICENSE). The model weights are under [LICENSE_MODEL](LICENSE_MODEL),
-which permits use "exclusively for Research Purposes", defined as "non-commercial scientific
-research and academic development activities".
+- `run.py` — desktop entry point; `app.py` — optional Gradio browser UI
+- `modules/ui.py` — main window, borderless fullscreen view, shortcut panel
+- `modules/window_capture.py` — live X11 window (XComposite / MIT-SHM) and webcam capture
+- `modules/xshm.py` — MIT-SHM fast grab (F8) and fast display (F9)
+- `modules/state.py` — settings (saved to `settings.json`) and runtime state
+- `sbs_stereo.py` — GPU stereo rendering and hole filling
+- `video_pipeline.py` — Depth Pro 2 inference and FFmpeg encoding (NVENC with libx264 fallback)
+- `fast_depthpro2.py` — FP16 Triton fast path for real-time depth, CUDA graphs (F7)
+- `packaging/` — portable build script, launcher, installer, uninstaller
+- `src/depth_pro_2/` — Apple's Depth Pro 2 library (upstream)
 
-This codebase builds on third-party code and
-models, listed with their licenses in [ACKNOWLEDGEMENTS](ACKNOWLEDGEMENTS). We thank the authors of [TIMM](https://github.com/huggingface/pytorch-image-models) and [DINOv3](https://github.com/facebookresearch/dinov3/), on which the Depth Pro 2 code and models build.
+## Credits and licenses
+
+Depth Pro 2 is by Apple; see `LICENSE` and `LICENSE_MODEL`. The model weights are downloaded from
+Apple on first launch and are covered by `LICENSE_MODEL`, which permits non-commercial research use.

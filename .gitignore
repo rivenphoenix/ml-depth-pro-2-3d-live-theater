@@ -9,3 +9,12 @@ checkpoints
 *.mlpackage
 out/
 *.log
+logs/
+build/
+dist/
+# local-only files (not for the public repo)
+*.bak-*
+settings.json
+outputs/
+test.mp4
+__pycache__/

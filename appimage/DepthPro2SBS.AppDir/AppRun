@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Depth Pro 2 — 3D Live Theater launcher AppImage.
+# Runs the standalone Tkinter app from its project folder using the "sbs-depthpro2" conda env.
+# Overrides: SBS_DIR, SBS_CONDA, SBS_ENV. Pass --gradio to launch the optional browser UI instead.
+SBS_DIR="${SBS_DIR:-$HOME/SBS3DMOVIE}"
+SBS_CONDA="${SBS_CONDA:-$HOME/miniconda3}"
+SBS_ENV="${SBS_ENV:-sbs-depthpro2}"
+LOG_DIR="$HOME/.cache/depthpro2-sbs"; mkdir -p "$LOG_DIR"; LOG="$LOG_DIR/launcher.log"
+
+fail() {
+  echo "DepthPro2SBS: $1" >&2
+  if command -v zenity >/dev/null; then zenity --error --title="Depth Pro 2 — 3D Live Theater" --text="$1" 2>/dev/null
+  elif command -v notify-send >/dev/null; then notify-send "Depth Pro 2 — 3D Live Theater" "$1"; fi
+  exit 1
+}
+
+[ -f "$SBS_DIR/run.py" ] || fail "Project not found at $SBS_DIR (set SBS_DIR)."
+PYTHON_BIN="$SBS_CONDA/envs/$SBS_ENV/bin/python"
+[ -x "$PYTHON_BIN" ] || fail "Conda env '$SBS_ENV' not found at $PYTHON_BIN (set SBS_CONDA/SBS_ENV)."
+
+# Don't leak the AppImage's own env into conda/python.
+unset APPDIR APPIMAGE ARGV0 OWD PYTHONHOME PYTHONPATH
+export PYTHONUNBUFFERED=1
+cd "$SBS_DIR" || fail "Cannot cd to $SBS_DIR"
+
+ENTRY="run.py"
+ARGS=()
+for a in "$@"; do
+  if [ "$a" = "--gradio" ]; then
+    ENTRY="app.py"
+  else
+    ARGS+=("$a")
+  fi
+done
+
+echo "=== $(date) launching: $PYTHON_BIN $ENTRY ${ARGS[*]}" >>"$LOG"
+if [ -t 1 ]; then
+  "$PYTHON_BIN" "$ENTRY" "${ARGS[@]}" 2>&1 | tee -a "$LOG"
+else
+  exec "$PYTHON_BIN" "$ENTRY" "${ARGS[@]}" >>"$LOG" 2>&1
+fi

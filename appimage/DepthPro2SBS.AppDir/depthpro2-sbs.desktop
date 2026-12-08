@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Depth Pro 2 — 3D Live Theater
+Comment=Convert 2D videos into 3D SBS for VR & XREAL Air glasses
+Exec=AppRun
+Icon=depthpro2-sbs
+Categories=AudioVideo;Video;Graphics;
+Terminal=false
+StartupWMClass=Depthpro2sbs

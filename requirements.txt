@@ -1,0 +1,6 @@
+torch>=2.7
+git+https://github.com/apple-aiml-research/ml-depth-pro-2.git
+customtkinter>=5.2
+python-xlib>=0.33
+opencv-python-headless>=4.10
+gradio>=5.0
