@@ -912,7 +912,9 @@ class FullscreenPreviewWindow(tk.Toplevel):
                 if self._override_mode:
                     self.canvas.focus_set()
                     self.update_idletasks()
-                    focus_overlay_window(int(self.winfo_id()))
+                    if not focus_overlay_window(int(self.winfo_id())):
+                        self.focus_force()
+                        self.canvas.focus_set()
                 else:
                     self.focus_force()
                     self.canvas.focus_set()
@@ -1132,6 +1134,11 @@ class FullscreenPreviewWindow(tk.Toplevel):
                 pass
             self._override_mode = True
             self.overrideredirect(True)
+            if sys.platform == "win32":
+                try:
+                    self.attributes("-topmost", True)
+                except Exception:
+                    pass
             self.geometry(f"{mw}x{mh}+{mx}+{my}")
             self.deiconify()
             self.update_idletasks()

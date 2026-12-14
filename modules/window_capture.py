@@ -8,10 +8,12 @@ rendering cleanly into their offscreen backing pixmap even when our borderless f
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import os
 import select
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -22,13 +24,18 @@ import cv2
 import numpy as np
 from PIL import ImageGrab
 
-try:
-    from Xlib import X, XK, display as xdisplay, error as xerror, protocol as xprotocol
-    from Xlib.ext import composite as xcomposite
-    from Xlib.ext import randr as xrandr
+IS_WINDOWS = sys.platform == "win32"
 
-    HAS_XLIB = True
-except Exception:
+if not IS_WINDOWS:
+    try:
+        from Xlib import X, XK, display as xdisplay, error as xerror, protocol as xprotocol
+        from Xlib.ext import composite as xcomposite
+        from Xlib.ext import randr as xrandr
+
+        HAS_XLIB = True
+    except Exception:
+        HAS_XLIB = False
+else:
     HAS_XLIB = False
 
 LOGGER = logging.getLogger("window_capture")
@@ -47,7 +54,229 @@ _IGNORE_TITLES = {
     "desktop icons 1",
     "gjs",
     "@!0,0;bdhf",
+    "program manager",
+    "windows input experience",
 }
+
+
+# ==============================================================================
+# Windows (Win32) window enumeration, PrintWindow capture & monitor geometry
+# ==============================================================================
+
+_WIN32_READY = False
+
+
+def _win32_setup():
+    """Configure 64-bit-safe ctypes signatures for Win32 user32/gdi32 APIs once."""
+    global _WIN32_READY
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    if not _WIN32_READY:
+        user32.IsWindow.argtypes = [wintypes.HWND]
+        user32.IsWindow.restype = wintypes.BOOL
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.IsIconic.restype = wintypes.BOOL
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
+        user32.GetWindowDC.argtypes = [wintypes.HWND]
+        user32.GetWindowDC.restype = wintypes.HDC
+        user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+        user32.ReleaseDC.restype = ctypes.c_int
+        user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+        user32.PrintWindow.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        user32.MonitorFromPoint.restype = wintypes.HMONITOR
+
+        gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+        gdi32.CreateCompatibleDC.restype = wintypes.HDC
+        gdi32.DeleteDC.argtypes = [wintypes.HDC]
+        gdi32.DeleteDC.restype = wintypes.BOOL
+        gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+        gdi32.SelectObject.restype = wintypes.HGDIOBJ
+        gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+        gdi32.DeleteObject.restype = wintypes.BOOL
+        gdi32.CreateDIBSection.argtypes = [
+            wintypes.HDC,
+            ctypes.c_void_p,
+            wintypes.UINT,
+            ctypes.POINTER(ctypes.c_void_p),
+            wintypes.HANDLE,
+            wintypes.DWORD,
+        ]
+        gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+        gdi32.BitBlt.argtypes = [
+            wintypes.HDC,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HDC,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.DWORD,
+        ]
+        gdi32.BitBlt.restype = wintypes.BOOL
+        _WIN32_READY = True
+    return user32, gdi32
+
+
+class _Win32BitmapInfoHeader(ctypes.Structure):
+    _fields_ = [
+        ("biSize", ctypes.c_uint32),
+        ("biWidth", ctypes.c_int32),
+        ("biHeight", ctypes.c_int32),
+        ("biPlanes", ctypes.c_uint16),
+        ("biBitCount", ctypes.c_uint16),
+        ("biCompression", ctypes.c_uint32),
+        ("biSizeImage", ctypes.c_uint32),
+        ("biXPelsPerMeter", ctypes.c_int32),
+        ("biYPelsPerMeter", ctypes.c_int32),
+        ("biClrUsed", ctypes.c_uint32),
+        ("biClrImportant", ctypes.c_uint32),
+    ]
+
+
+class _Win32BitmapInfo(ctypes.Structure):
+    _fields_ = [("bmiHeader", _Win32BitmapInfoHeader), ("bmiColors", ctypes.c_uint32 * 3)]
+
+
+def _win32_list_open_windows(exclude_substrings: tuple[str, ...]) -> list[CaptureSource]:
+    from ctypes import wintypes
+
+    results: list[CaptureSource] = []
+    seen: set[int] = set()
+    try:
+        user32, _ = _win32_setup()
+        enum_proc_t = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _cb(hwnd, _lparam):
+            wid = int(hwnd)
+            if wid in seen or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                return True
+            seen.add(wid)
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            name = buf.value.strip()
+            low = name.lower()
+            if not name or low in _IGNORE_TITLES or any(ex in low for ex in exclude_substrings):
+                return True
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return True
+            w = int(rect.right - rect.left)
+            h = int(rect.bottom - rect.top)
+            if w < 64 or h < 64:
+                return True
+            results.append(CaptureSource(kind="window", ident=str(wid), title=name, width=w, height=h))
+            return True
+
+        user32.EnumWindows(enum_proc_t(_cb), 0)
+    except Exception as exc:
+        LOGGER.debug("Win32 EnumWindows failed: %s", exc)
+    return results
+
+
+def _win32_grab_window_bgra(hwnd_int: int) -> tuple[np.ndarray | None, bool]:
+    """Capture a Win32 HWND as ``(H, W, 4)`` BGRA uint8. Returns ``(frame, window_exists)``."""
+    from ctypes import wintypes
+
+    user32, gdi32 = _win32_setup()
+    hwnd = wintypes.HWND(hwnd_int)
+    if not user32.IsWindow(hwnd):
+        return None, False
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return None, True
+    w = int(rect.right - rect.left)
+    h = int(rect.bottom - rect.top)
+    if w < 16 or h < 16:
+        return None, True
+
+    win_dc = user32.GetWindowDC(hwnd)
+    if not win_dc:
+        return None, True
+    mem_dc = None
+    hbmp = None
+    old_obj = None
+    try:
+        mem_dc = gdi32.CreateCompatibleDC(win_dc)
+        if not mem_dc:
+            return None, True
+        bmi = _Win32BitmapInfo()
+        bmi.bmiHeader.biSize = ctypes.sizeof(_Win32BitmapInfoHeader)
+        bmi.bmiHeader.biWidth = w
+        bmi.bmiHeader.biHeight = -h  # top-down DIB
+        bmi.bmiHeader.biPlanes = 1
+        bmi.bmiHeader.biBitCount = 32
+        bmi.bmiHeader.biCompression = 0  # BI_RGB
+        bits = ctypes.c_void_p()
+        hbmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        if not hbmp or not bits.value:
+            return None, True
+        old_obj = gdi32.SelectObject(mem_dc, hbmp)
+        # PW_RENDERFULLCONTENT (2) captures DirectComposition / hardware-accelerated windows (browsers, players)
+        ok = bool(user32.PrintWindow(hwnd, mem_dc, 2))
+        if not ok:
+            ok = bool(user32.PrintWindow(hwnd, mem_dc, 0))
+        if not ok:
+            ok = bool(gdi32.BitBlt(mem_dc, 0, 0, w, h, win_dc, 0, 0, 0x00CC0020))  # SRCCOPY
+        if not ok:
+            return None, True
+        buf = (ctypes.c_ubyte * (w * h * 4)).from_address(bits.value)
+        arr = np.frombuffer(buf, dtype=np.uint8).reshape((h, w, 4)).copy()
+        return arr, True
+    finally:
+        if old_obj and mem_dc:
+            gdi32.SelectObject(mem_dc, old_obj)
+        if hbmp:
+            gdi32.DeleteObject(hbmp)
+        if mem_dc:
+            gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(hwnd, win_dc)
+
+
+def _win32_get_monitor_geometry_for_point(px: int, py: int) -> tuple[int, int, int, int] | None:
+    from ctypes import wintypes
+
+    class _MonitorInfo(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    try:
+        user32, _ = _win32_setup()
+        hmon = user32.MonitorFromPoint(wintypes.POINT(int(px), int(py)), 2)  # MONITOR_DEFAULTTONEAREST
+        if not hmon:
+            return None
+        mi = _MonitorInfo()
+        mi.cbSize = ctypes.sizeof(_MonitorInfo)
+        user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MonitorInfo)]
+        user32.GetMonitorInfoW.restype = wintypes.BOOL
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return None
+        r = mi.rcMonitor
+        w, h = int(r.right - r.left), int(r.bottom - r.top)
+        if w > 0 and h > 0:
+            return (int(r.left), int(r.top), w, h)
+    except Exception:
+        return None
+    return None
 
 
 @dataclass
@@ -70,11 +299,13 @@ class CaptureSource:
 
 
 def list_open_windows(exclude_substrings: tuple[str, ...] = ("depth pro 2",)) -> list[CaptureSource]:
-    """List visible top-level desktop windows cleanly using X11 ``_NET_CLIENT_LIST``."""
+    """List visible top-level desktop windows (X11 on Linux, Win32 on Windows)."""
     results: list[CaptureSource] = []
     seen: set[int] = set()
 
-    if HAS_XLIB:
+    if IS_WINDOWS:
+        results = _win32_list_open_windows(exclude_substrings)
+    elif HAS_XLIB:
         d = None
         try:
             d = xdisplay.Display()
@@ -127,8 +358,8 @@ def list_open_windows(exclude_substrings: tuple[str, ...] = ("depth pro 2",)) ->
                 except Exception:
                     pass
 
-    # Fallback via xdotool if Xlib returned nothing
-    if not results:
+    # Fallback via xdotool on Linux if Xlib returned nothing
+    if not results and not IS_WINDOWS:
         try:
             out = subprocess.check_output(
                 ["xdotool", "search", "--onlyvisible", "--name", ".*"],
@@ -170,8 +401,24 @@ def list_open_windows(exclude_substrings: tuple[str, ...] = ("depth pro 2",)) ->
 
 
 def list_cameras(max_index: int = 4) -> list[CaptureSource]:
-    """List available Linux V4L2 video capture devices (/dev/video*)."""
+    """List available webcams / capture devices (V4L2 on Linux, DirectShow on Windows)."""
     cams: list[CaptureSource] = []
+    if IS_WINDOWS:
+        for idx in range(max_index):
+            cap = None
+            try:
+                cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+                if cap is not None and cap.isOpened():
+                    cams.append(CaptureSource(kind="camera", ident=str(idx), title=f"Camera {idx}"))
+            except Exception:
+                pass
+            finally:
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+        return cams
     for idx in range(max_index):
         dev = Path(f"/dev/video{idx}")
         if not dev.exists():
@@ -241,6 +488,24 @@ class WindowStreamCapturer:
     def grab_bgra(self) -> np.ndarray | None:
         """Grab current window pixels as writable ``(H, W, 4)`` BGRA uint8, or ``None`` if unavailable."""
         if self.window_closed:
+            return None
+
+        if IS_WINDOWS:
+            try:
+                frame, exists = _win32_grab_window_bgra(self.wid)
+                if not exists:
+                    self._consecutive_failures += 1
+                    if self._consecutive_failures >= 3:
+                        self.window_closed = True
+                    return None
+                if frame is not None:
+                    self._consecutive_failures = 0
+                    return frame
+                self._consecutive_failures += 1
+            except Exception:
+                self._consecutive_failures += 1
+                if self._consecutive_failures >= 15:
+                    self.window_closed = True
             return None
 
         if HAS_XLIB:
@@ -331,7 +596,7 @@ class CameraStreamCapturer:
 
     def __init__(self, camera_index: int) -> None:
         self.camera_index = int(camera_index)
-        self._cap = cv2.VideoCapture(self.camera_index)
+        self._cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW) if IS_WINDOWS else cv2.VideoCapture(self.camera_index)
 
     def grab_bgra(self) -> np.ndarray | None:
         if self._cap is None or not self._cap.isOpened():
@@ -480,11 +745,12 @@ class ThreadedCaptureStream:
 
 
 def get_monitor_geometry_for_point(px: int, py: int) -> tuple[int, int, int, int] | None:
-    """Return live ``(x, y, width, height)`` of the X11 RandR monitor containing ``(px, py)``.
+    """Return live ``(x, y, width, height)`` of the monitor containing ``(px, py)``.
 
-    Uses ``XRRGetScreenResourcesCurrent`` (cached ~0.2 ms, zero hardware DDC/EDID probe) so it
-    never stalls the X server or external DisplayPort/XREAL displays.
+    Uses X11 RandR on Linux (cached ~0.2 ms, zero DDC/EDID probe) and Win32 MonitorFromPoint on Windows.
     """
+    if IS_WINDOWS:
+        return _win32_get_monitor_geometry_for_point(px, py)
     if not HAS_XLIB:
         return None
     d = None
@@ -610,7 +876,15 @@ def raise_window_no_focus(wid: int) -> None:
 
 
 def focus_overlay_window(overlay_wid: int) -> bool:
-    """Explicitly give X11 keyboard focus to an ``override_redirect`` Tk overlay wrapper window."""
+    """Explicitly give keyboard focus to an ``override_redirect`` Tk overlay window."""
+    if IS_WINDOWS and overlay_wid:
+        try:
+            from ctypes import wintypes
+
+            user32, _ = _win32_setup()
+            return bool(user32.SetForegroundWindow(wintypes.HWND(int(overlay_wid))))
+        except Exception:
+            return False
     if not HAS_XLIB or not overlay_wid:
         return False
     d = None

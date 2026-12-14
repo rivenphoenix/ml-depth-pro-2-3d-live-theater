@@ -16,7 +16,11 @@ from modules.ui import launch_desktop_app
 if __name__ == "__main__":
     import os
 
-    if not os.environ.get("DISPLAY") and "--download-models" not in sys.argv:
+    if (
+        sys.platform not in ("win32", "darwin")
+        and not os.environ.get("DISPLAY")
+        and "--download-models" not in sys.argv
+    ):
         print(
             "Depth Pro 2 — 3D Live Theater needs a graphical desktop session (X11 or XWayland).\n"
             "No DISPLAY is set, so there is no screen to open the window on.",

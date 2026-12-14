@@ -44,13 +44,16 @@ MODEL_NAME = "depthpro2-h"
 
 
 def find_tool(name: str) -> str | None:
-    """Locate ffmpeg / ffplay: $SBS_<NAME> override, then the bundled Python env's bin/, then PATH."""
+    """Locate ffmpeg / ffplay: $SBS_<NAME> override, then the active Python env, then PATH."""
     override = os.environ.get(f"SBS_{name.upper()}")
     if override and os.path.isfile(override) and os.access(override, os.X_OK):
         return override
-    bundled = Path(sys.prefix) / "bin" / name
-    if bundled.is_file() and os.access(bundled, os.X_OK):
-        return str(bundled)
+    exe_names = (f"{name}.exe", name) if os.name == "nt" else (name,)
+    for subdir in ("bin", os.path.join("Library", "bin"), "Scripts"):
+        for exe in exe_names:
+            bundled = Path(sys.prefix) / subdir / exe
+            if bundled.is_file() and os.access(bundled, os.X_OK):
+                return str(bundled)
     return shutil.which(name)
 
 
@@ -58,8 +61,9 @@ def require_ffmpeg() -> str:
     path = find_tool("ffmpeg")
     if not path:
         raise RuntimeError(
-            "FFmpeg was not found. The portable build includes it; on a source install, "
-            "install it with your package manager (e.g. 'sudo apt install ffmpeg')."
+            "FFmpeg was not found in your environment or PATH. "
+            "Install it with 'conda install -c conda-forge ffmpeg' (Linux/Windows) "
+            "or 'sudo apt install ffmpeg' (Zorin OS / Ubuntu)."
         )
     return path
 
