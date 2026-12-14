@@ -1449,8 +1449,8 @@ class StereoConfig:
     sbs_format: SBSFormat = "full_sbs"
     depth_mode: DepthMode = "adaptive"
     # Adaptive mode: max disparity across the scene depth range as % of image width.
-    # 2.5% of 1920 px = 48 px total disparity (±24 px per eye in symmetric mode).
-    stereo_strength_pct: float = 2.5
+    # 1.7% of 1920 px = ~33 px total disparity (±16 px per eye in symmetric mode).
+    stereo_strength_pct: float = 1.7
     # Metric mode: virtual interpupillary distance (baseline) in millimeters.
     ipd_mm: float = 65.0
     # Convergence / pop-out in [0.0, 1.0]:
@@ -1458,8 +1458,8 @@ class StereoConfig:
     #   0.35 = balanced cinema (subtle foreground pop-out, deep background)
     #   1.0 = convergence at far background (maximum pop-out in front of screen)
     pop_out: float = 0.35
-    # Non-linear depth curve (1.0 = linear inverse depth / physically accurate)
-    depth_gamma: float = 1.0
+    # Non-linear depth curve (1.0 = linear inverse depth; <1.0 boosts mid/background separation)
+    depth_gamma: float = 0.5
     # Safety cap on per-pixel disparity (% of width) to prevent painful double vision
     max_disparity_pct: float = 4.5
     # Symmetric shifts both eyes ±half disparity (smaller holes); left_fixed keeps left eye original

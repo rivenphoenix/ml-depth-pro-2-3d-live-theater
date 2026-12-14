@@ -402,11 +402,11 @@ def build_ui() -> gr.Blocks:
                     )
                     stereo_strength_pct = gr.Slider(
                         label="3D Stereo Strength (% of width max disparity)",
-                        info="2.0–3.0% is cinematic & comfortable for VR/AR glasses; higher = stronger 3D pop.",
+                        info="1.7% is comfortable & natural for VR/AR glasses; higher = stronger 3D pop.",
                         minimum=0.5,
                         maximum=6.0,
                         step=0.1,
-                        value=2.5,
+                        value=1.7,
                         visible=True,
                     )
                     ipd_mm = gr.Slider(
@@ -448,7 +448,7 @@ def build_ui() -> gr.Blocks:
                             minimum=0.5,
                             maximum=2.0,
                             step=0.05,
-                            value=1.0,
+                            value=0.5,
                         )
                         max_disparity_pct = gr.Slider(
                             label="Safety Max Disparity Cap (%)",

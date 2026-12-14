@@ -44,10 +44,10 @@ class AppSettings:
     # Stereo / SBS settings
     sbs_format: str = "full_sbs"
     depth_mode: str = "adaptive"
-    stereo_strength_pct: float = 3.0
+    stereo_strength_pct: float = 1.7
     ipd_mm: float = 65.0
     pop_out: float = 0.35
-    depth_gamma: float = 2.0
+    depth_gamma: float = 0.5
     max_disparity_pct: float = 4.5
     warp_mode: str = "symmetric"
     fill_method: str = "mirror"
