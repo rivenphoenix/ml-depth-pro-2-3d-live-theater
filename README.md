@@ -9,6 +9,12 @@ files into SBS 3D MP4s. Depth comes from Apple's
 [Depth Pro 2](https://apple-aiml-research.github.io/ml-depth-pro-2/) (the Max Quality **H** model),
 and the stereo views are rendered on the GPU.
 
+
+
+https://github.com/user-attachments/assets/88145af1-2ef2-4380-9e2a-d74fedafd7f6
+
+
+
 <p align="center">
   <img src="docs/images/gui-main.png" alt="Main window: Live 3D Source and 3D Stereo settings" width="380">
   &nbsp;&nbsp;
